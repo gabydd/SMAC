@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Temperature Mapping</title>
+  </head>
+  <body>
+    <div id="container">
+      <canvas id="display" width="960" height="480"></canvas>
+    </div>
+    <form id="renderMode">
+      <label><input type="radio" name="renderMode" value="0" checked />Real</label>
+      <label><input type="radio" name="renderMode" value="1" />Map</label>
+      <label><input type="radio" name="renderMode" value="2" />Confidence</label>
+      <label><input type="radio" name="renderMode" value="3" />Velocity</label>
+    </form>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

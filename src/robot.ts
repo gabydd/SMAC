@@ -1,24 +1,38 @@
-import { CELL, HEIGHT, idx, lerp, SIZE, toCelsius, WIDTH, xy } from "./shared";
+import { CELL, HEIGHT, idx, lerp, SIZE, TILE_SIZE, toCelsius, WIDTH, xy } from "./shared";
 import {PriorityQueue} from "@datastructures-js/priority-queue";
 export class SharedState {
   thermalMap: Float32Array;
   confidence: Float32Array;
   mask: Uint32Array;
+  tiles: Float32Array;
+  order: PriorityQueue<[number, number]>;
   constructor(mask: Uint32Array) {
     this.mask = mask;
     this.thermalMap = new Float32Array(SIZE);
     this.confidence = new Float32Array(SIZE);
+    this.tiles = new Float32Array(SIZE / TILE_SIZE / TILE_SIZE);
     this.thermalMap.fill(0.5)
     this.confidence.fill(0)
     console.log(this);
   }
+
+  indexToTile(i: number) {
+    const [x, y] = xy(i)
+    return Math.floor(y / TILE_SIZE) * (WIDTH / TILE_SIZE) + Math.floor(x/TILE_SIZE)
+  }
+
   step(dt: number) {
     const USELESS_TIME = 5 * 60;
     const STEP = 1 / USELESS_TIME;
     for (let k = 0; k < this.confidence.length; k++) {
       if (this.mask[k] !== CELL.AIR) continue;
+      const last = this.confidence[k];
       this.confidence[k] = Math.max(0, this.confidence[k] - dt * STEP);
+      this.tiles[this.indexToTile(k)] += -last + this.confidence[k];
     }
+    this.order = new PriorityQueue((a, b) => {
+      return a[1] - b[1];
+    }, Array.from(this.tiles).map((value, i) => [i, value]));
   }
   update(temperature: number, x: number, y: number) {
     const ux = Math.round(x);
@@ -33,7 +47,9 @@ export class SharedState {
 
         const linear = lerp(0.25, 1.0, 1 - Math.abs(ix - x)/radius) * lerp(0.25, 1.0, 1 - Math.abs(iy - y)/radius);
         this.thermalMap[i] = (temperature * linear + this.thermalMap[i] * this.confidence[i]) / (linear + this.confidence[i]);
-        this.confidence[i] += (1 - this.confidence[i]) * linear;
+        const update = (1 - this.confidence[i]) * linear
+        this.confidence[i] += update;
+        this.tiles[this.indexToTile(i)] += update;
       }
     }
   }
@@ -140,7 +156,60 @@ class Robot {
     }
     return info / distance;
   }
-  plan() {
+
+  tileXY(tile: number) {
+    const x = tile % (WIDTH / TILE_SIZE);
+    const y = Math.floor(tile / (WIDTH / TILE_SIZE));
+    return [x, y] as const;
+  }
+
+  tileIdx(x: number, y: number) {
+    return y * WIDTH / TILE_SIZE + x;
+  }
+
+  tileCenter(x: number, y: number) {
+    return [x * TILE_SIZE + TILE_SIZE / 2, (y * TILE_SIZE + TILE_SIZE / 2)] as const;
+  }
+
+  planTile() {
+    if (this.candidate === null || this.shared.tiles[this.candidate] > (TILE_SIZE ** 2) / 2) {
+      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
+      const goClose = Math.random() < 0.7;
+
+      const CLOSE_TILE = 4;
+      let tile: number;
+      if (goClose) {
+        let minInfo = Infinity;
+        for (let dy = Math.max(0, tileY - CLOSE_TILE); dy <= Math.min((HEIGHT / TILE_SIZE) - 1, tileY + CLOSE_TILE); dy++) {
+          for (let dx = Math.max(0, tileX - CLOSE_TILE); dx <= Math.min((WIDTH / TILE_SIZE) - 1, tileX + CLOSE_TILE); dx++) {
+            if (Math.abs(dy - tileY) !== CLOSE_TILE && Math.abs(dx - tileX) !== CLOSE_TILE) continue;
+            console.log(dx, dy);
+            if (!this.canMove(...this.tileCenter(dx, dy))) continue;
+            const t = this.tileIdx(dx, dy);
+            if (this.shared.tiles[t] < minInfo) {
+              tile = t;
+              minInfo = this.shared.tiles[t];
+            }
+          }
+        }
+      } else {
+        [tile, ] = this.shared.order.pop();
+        while (!this.canMove(...this.tileCenter(...this.tileXY(tile)))) {
+          [tile, ] = this.shared.order.pop();
+        }
+      }
+
+      const [x, y] = this.tileCenter(...this.tileXY(tile));
+      const [path,cost] = this.search(x, y);
+      console.log(x, y, cost)
+      console.log(tile);
+      this.path = path;
+      this.pathIndex = 0;
+      this.candidate = tile;
+    }
+  }
+
+  planRandom() {
     if (this.candidate === null || this.shared.confidence[this.candidate] > 0.5) {
       const randomSamples = [[1, 1, Math.random(), Math.random()], [1, -1, Math.random(), Math.random()], [-1, -1, Math.random(), Math.random()], [-1, 1, Math.random(), Math.random()]] as const;
       let lowestInformation = Infinity;
@@ -164,7 +233,7 @@ class Robot {
     }
   }
   step(dt: number) {
-    this.plan();
+    this.planTile();
     const i = this.path[this.pathIndex];
     const [x, y] = xy(i);
     const dx = x - this.x;

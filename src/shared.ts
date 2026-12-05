@@ -2,6 +2,7 @@ export const WIDTH = 256;
 export const HEIGHT = 128;
 
 export const SIZE = WIDTH * HEIGHT;
+export const TILE_SIZE = 8;
 
 export function idx(x: number, y: number) {
   return Math.round(y) * WIDTH + Math.round(x);

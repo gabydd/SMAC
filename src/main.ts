@@ -33,6 +33,8 @@ async function setup() {
 
   const renderModeForm = document.getElementById("renderMode") as HTMLFormElement;
   const errorDiv = document.getElementById("error") as HTMLDivElement;
+  const timeDiv = document.getElementById("time") as HTMLDivElement;
+  const sharedDiv = document.getElementById("sharedInfobox") as HTMLDivElement;
 
   const device = await adapter.requestDevice();
   const ctx = canvas.getContext("webgpu");
@@ -41,7 +43,7 @@ async function setup() {
 
   const gpu = new Gpu(device);
   const room = buildRoom();
-  const sharedState = new SharedState(room.mask);
+  const sharedState = new SharedState(room.mask, sharedDiv);
   const robots = createRobots(sharedState, room.mask);
 
   const paramsBuffer = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -55,8 +57,9 @@ async function setup() {
   const velocityBuffer = gpu.makeBuffer(room.velocity.buffer, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const temperatureABuffer = gpu.makeBuffer(room.temperature, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const temperatureBBuffer = device.createBuffer({size: temperatureBuffer.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
-  const partialSumsBuffer = device.createBuffer({ size: SUMS * 4 , usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-  const readSumsBuffer = device.createBuffer({ size: SUMS * 4 , usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const partialSumsBuffer = device.createBuffer({ size: SUMS * 8 , usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const readSumsBuffer = device.createBuffer({ size: SUMS * 8 , usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const robotTempsBuffer = device.createBuffer({ size: robots.length * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
   let readingSensors = false;
   let readingSums = false;
 
@@ -74,9 +77,11 @@ async function setup() {
         { binding: 0, resource: paramsBuffer },
         { binding: 1, resource: maskBuffer },
         { binding: 2, resource: temperatureBuffer },
+        { binding: 3, resource: robotPositionsBuffer },
         { binding: 7, resource: velocityBuffer },
         { binding: 8, resource: temperatureABuffer },
         { binding: 9, resource: temperatureBBuffer },
+        { binding: 11, resource: robotTempsBuffer },
       ],
     }),
     device.createBindGroup({
@@ -85,9 +90,11 @@ async function setup() {
         { binding: 0, resource: paramsBuffer },
         { binding: 1, resource: maskBuffer },
         { binding: 2, resource: temperatureBuffer },
+        { binding: 3, resource: robotPositionsBuffer },
         { binding: 7, resource: velocityBuffer },
         { binding: 8, resource: temperatureBBuffer },
         { binding: 9, resource: temperatureABuffer },
+        { binding: 11, resource: robotTempsBuffer },
       ],
     }),
   ] as const;
@@ -151,9 +158,11 @@ async function setup() {
 
   const paramsView = new DataView(new ArrayBuffer(paramsBuffer.size));
   const robotPositionsView = new DataView(new ArrayBuffer(robotPositionsBuffer.size));
+  const robotTempsView = new DataView(new ArrayBuffer(robotTempsBuffer.size));
 
   let isA = true;
-  let last: number = document.timeline.currentTime as number;
+  const startTime = document.timeline.currentTime as number
+  let last: number = startTime;
   function frame(time: number) {
     const dt = time - last;
     last = time;
@@ -167,8 +176,10 @@ async function setup() {
       const robot = robots[i];
       robotPositionsView.setFloat32(i * 8, robot.x, true);
       robotPositionsView.setFloat32(i * 8 + 4, robot.y, true);
+      robotTempsView.setFloat32(i * 4, robot.condition, true);
     }
     device.queue.writeBuffer(robotPositionsBuffer, 0, robotPositionsView.buffer);
+    device.queue.writeBuffer(robotTempsBuffer, 0, robotTempsView.buffer);
 
     const cmd = gpu.device.createCommandEncoder();
 
@@ -222,12 +233,14 @@ async function setup() {
         const result = new Float32Array(readSumsBuffer.getMappedRange().slice(0));
         readSumsBuffer.unmap();
         readingSums = false;
-        let sum = 0;
-        for (let i = 0; i < result.length; i++) {
-          sum += result[i];
+        let errorSum = 0;
+        let tempSum = 0;
+        for (let i = 0; i < result.length / 2; i++) {
+          errorSum += result[i*2];
+          tempSum += result[i*2 + 1];
         }
-        const error = sum / SIZE;
-        errorDiv.textContent = `${(error * (TEMP_MAX_C - TEMP_MIN_C)).toFixed(4)}C`
+        const error = errorSum / room.airSize;
+        errorDiv.textContent = `Map Error: ${(error * (TEMP_MAX_C - TEMP_MIN_C)).toFixed(4)}C, Room Temp Error: ${(tempSum / room.airSize * (TEMP_MAX_C - TEMP_MIN_C)).toFixed(4)}C`
       });
     }
 
@@ -252,6 +265,10 @@ async function setup() {
     requestAnimationFrame(frame);
   }
 
+  setInterval(() => {
+    const time = document.timeline.currentTime as number;
+    timeDiv.textContent = `${(time / 1000).toFixed(2)}s`;
+  }, 500)
   requestAnimationFrame(frame);
 }
 

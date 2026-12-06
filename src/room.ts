@@ -74,17 +74,26 @@ export function buildRoom() {
 
   addTemperature(temperature, 26, 128, 64, 100);
 
-  addSource(mask, temperature, 80, 0, 90, 0, 30);
+  addSource(mask, temperature, 120, 0, 130, 0, 28);
 
-  addSource(mask, temperature, 150, 50, 160, 60, 30);
+  addSource(mask, temperature, 170, 50, 180, 60, 28);
 
-  addSource(mask, temperature, 80, HEIGHT - 1, 90, HEIGHT - 1, 18);
+  addSource(mask, temperature, 50, 50, 60, 60, 20);
+
+  addSource(mask, temperature, 120, HEIGHT - 1, 130, HEIGHT - 1, 20);
 
   velocityLine(velocity, -0.05, 80, 0, 90, HEIGHT - 1);
 
+  let airSize = 0;
+  for (let i = 0; i < SIZE; i++) {
+    if (mask[i] === CELL.AIR) {
+      airSize++;
+    }
+  }
   return {
     mask,
     temperature,
     velocity,
+    airSize,
   };
 }

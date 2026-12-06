@@ -5,14 +5,19 @@ export class SharedState {
   confidence: Float32Array;
   mask: Uint32Array;
   tiles: Float32Array;
+  gradients: Float32Array;
+  tilesMapped: number;
   order: PriorityQueue<[number, number]>;
-  constructor(mask: Uint32Array) {
+    infobox: HTMLDivElement;
+  constructor(mask: Uint32Array, infobox: HTMLDivElement) {
     this.mask = mask;
     this.thermalMap = new Float32Array(SIZE);
     this.confidence = new Float32Array(SIZE);
     this.tiles = new Float32Array(SIZE / TILE_SIZE / TILE_SIZE);
+    this.gradients = new Float32Array(SIZE / TILE_SIZE / TILE_SIZE);
     this.thermalMap.fill(0.5)
     this.confidence.fill(0)
+    this.infobox = infobox;
     console.log(this);
   }
 
@@ -24,23 +29,42 @@ export class SharedState {
   step(dt: number) {
     const USELESS_TIME = 5 * 60;
     const STEP = 1 / USELESS_TIME;
+    this.tiles.fill(0);
+    this.gradients.fill(0);
     for (let k = 0; k < this.confidence.length; k++) {
       if (this.mask[k] !== CELL.AIR) continue;
-      const last = this.confidence[k];
       this.confidence[k] = Math.max(0, this.confidence[k] - dt * STEP);
-      this.tiles[this.indexToTile(k)] += -last + this.confidence[k];
+      const tile = this.indexToTile(k);
+      this.tiles[tile] += this.confidence[k];
+      this.gradients[tile] += this.thermalMap[k] * this.confidence[k];
+    }
+    this.tilesMapped = 0;
+    for (let i = 0; i < this.gradients.length; i++) {
+      if (this.tiles[i] > TILE_SIZE) {
+        this.tilesMapped++;
+      }
+      if (this.tiles[i] === 0)  {
+        this.gradients[i] = 0.5;
+      } else {
+        this.gradients[i] /= this.tiles[i];
+      }
+    }
+    for (let i = 0; i < this.gradients.length; i++) {
+
     }
     this.order = new PriorityQueue((a, b) => {
       return a[1] - b[1];
     }, Array.from(this.tiles).map((value, i) => [i, value]));
+
+    this.infobox.textContent = `Mapped Tiles: ${this.tilesMapped} (${(this.tilesMapped / this.tiles.length * 100).toFixed(2)}%)`
   }
   update(temperature: number, x: number, y: number) {
     const ux = Math.round(x);
     const uy = Math.round(y);
     const radius = 2;
-    for (let iy = uy - radius; iy < uy + radius; iy++) {
+    for (let iy = uy - radius; iy <= uy + radius; iy++) {
       if (iy < 0 || iy > HEIGHT - 1) continue;
-      for (let ix = ux - radius; ix < ux + radius; ix++) {
+      for (let ix = ux - radius; ix <= ux + radius; ix++) {
         const i = idx(ix, iy);
         if (ix < 0 || ix > WIDTH - 1) continue;
         if (this.mask[i] !== CELL.AIR) continue;
@@ -54,6 +78,16 @@ export class SharedState {
     }
   }
 }
+
+const STATE = {
+  EXPLORE: 0,
+  TILE: 1,
+  GRADIENT: 2,
+  CONDITION: 3,
+};
+
+type STATE = (typeof STATE)[keyof typeof STATE];
+
 class Robot {
   x: number;
   y: number;
@@ -67,6 +101,8 @@ class Robot {
   radius: number;
   path: number[];
   pathIndex: number;
+  state: STATE;
+  condition: number;
 
   constructor(x: number, y: number, infobox: HTMLSpanElement, mask: Uint32Array, shared: SharedState, index: number) {
     this.x = x;
@@ -78,6 +114,8 @@ class Robot {
     this.velocity = 8;
     this.index = index;
     this.candidate = null;
+    this.state = STATE.EXPLORE;
+    this.condition = -1;
     this.move(x, y);
   }
 
@@ -172,18 +210,17 @@ class Robot {
   }
 
   planTile() {
-    if (this.candidate === null || this.shared.tiles[this.candidate] > (TILE_SIZE ** 2) / 2) {
+    if (this.candidate === null) {
       const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
       const goClose = Math.random() < 0.7;
 
-      const CLOSE_TILE = 4;
+      const CLOSE_TILE = 3;
       let tile: number;
       if (goClose) {
         let minInfo = Infinity;
         for (let dy = Math.max(0, tileY - CLOSE_TILE); dy <= Math.min((HEIGHT / TILE_SIZE) - 1, tileY + CLOSE_TILE); dy++) {
           for (let dx = Math.max(0, tileX - CLOSE_TILE); dx <= Math.min((WIDTH / TILE_SIZE) - 1, tileX + CLOSE_TILE); dx++) {
             if (Math.abs(dy - tileY) !== CLOSE_TILE && Math.abs(dx - tileX) !== CLOSE_TILE) continue;
-            console.log(dx, dy);
             if (!this.canMove(...this.tileCenter(dx, dy))) continue;
             const t = this.tileIdx(dx, dy);
             if (this.shared.tiles[t] < minInfo) {
@@ -193,6 +230,8 @@ class Robot {
           }
         }
       } else {
+        const amount = Math.floor(Math.random() * 10);
+        for (let i = 0; i < amount; i++) {this.shared.order.pop()}
         [tile, ] = this.shared.order.pop();
         while (!this.canMove(...this.tileCenter(...this.tileXY(tile)))) {
           [tile, ] = this.shared.order.pop();
@@ -200,9 +239,7 @@ class Robot {
       }
 
       const [x, y] = this.tileCenter(...this.tileXY(tile));
-      const [path,cost] = this.search(x, y);
-      console.log(x, y, cost)
-      console.log(tile);
+      const [path,] = this.search(x, y);
       this.path = path;
       this.pathIndex = 0;
       this.candidate = tile;
@@ -210,14 +247,14 @@ class Robot {
   }
 
   planRandom() {
-    if (this.candidate === null || this.shared.confidence[this.candidate] > 0.5) {
+    if (this.candidate === null) {
       const randomSamples = [[1, 1, Math.random(), Math.random()], [1, -1, Math.random(), Math.random()], [-1, -1, Math.random(), Math.random()], [-1, 1, Math.random(), Math.random()]] as const;
       let lowestInformation = Infinity;
       let i = 0;
       let currentPath: number[] = [];
       for (const [dx, dy, xDist, yDist] of randomSamples) {
         const x = Math.round(Math.max(1, Math.min(WIDTH - 2, this.x + xDist * dx * 40)));
-        const y = Math.round(Math.max(1, Math.min(WIDTH - 2, this.y + yDist * dy * 40)));
+        const y = Math.round(Math.max(1, Math.min(HEIGHT - 2, this.y + yDist * dy * 40)));
         if (!this.canMove(x, y)) continue;
         const [path, cost] = this.search(x, y);
         const information = (cost - path.length) / (path.length);
@@ -232,8 +269,148 @@ class Robot {
       this.pathIndex = 0;
     }
   }
+
+  planCondition() {
+    if (this.candidate === null) {
+      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
+      this.candidate = this.shared.gradients[this.tileIdx(tileX, tileY)];
+      this.condition = 0.5;
+      console.log(this.condition);
+      let most = 0;
+      let p;
+      for (let dy = 0; dy < TILE_SIZE; dy++) {
+        for (let dx = 0; dx < TILE_SIZE; dx++) {
+          const x = tileX * TILE_SIZE + dx;
+          const y = tileY * TILE_SIZE + dy;
+          if (!this.canMove(x, y)) continue;
+          const [path, cost] = this.search(x, y);
+          if (path.length === 1) continue;
+          const info = path.length - (cost - path.length);
+          if (info > most) {
+            most = info;
+            p = path;
+          }
+        }
+      }
+      this.path = p;
+      this.pathIndex = 0;
+    }
+  }
+
+  planGradient() {
+    if (this.candidate === null) {
+      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
+      let strongest = 0;
+      let tile: number;
+      const tileTemp = Math.abs(this.shared.gradients[this.tileIdx(tileX, tileY)] - 0.5);
+      let sum = 0;
+      for (let dy = tileY - 1; dy <= tileY + 1; dy++) {
+        for (let dx = tileX - 1; dx <= tileX + 1; dx++) {
+          if (dy === tileY && dx === tileX) continue;
+          const t = this.tileIdx(dx, dy);
+          sum += this.shared.tiles[t] / 5;
+          if (!this.canMove(...this.tileCenter(dx, dy))) continue;
+          const otherTemp = Math.abs(this.shared.gradients[t] - 0.5);
+          const diff = otherTemp - tileTemp;
+          if (diff > strongest) {
+            strongest = diff;
+            tile = t;
+          }
+        }
+      }
+
+      if (tile === undefined) {
+        this.state = STATE.CONDITION;
+        this.planCondition();
+        return;
+      } else if (sum < TILE_SIZE) {
+        this.state = STATE.TILE;
+        this.planTile();
+        return;
+      }
+      console.log(strongest, tile);
+      const [x, y] = this.tileCenter(...this.tileXY(tile));
+      const [path,] = this.search(x, y);
+      this.path = path;
+      this.pathIndex = 0;
+      this.candidate = tile;
+      // if (this.shared.gradients[tile] < 0.5) {
+      //   this.condition = 0.8;
+      // } else {
+      //   this.condition = 0.3;
+      // }
+    }
+  }
+
+  plan() {
+    switch (this.state) {
+      case STATE.EXPLORE: {
+        this.planRandom();
+        break;
+      }
+      case STATE.TILE: {
+        this.planTile();
+        break;
+      }
+      case STATE.GRADIENT: {
+        this.planGradient();
+        break;
+      }
+      case STATE.CONDITION: {
+        this.planCondition();
+        break;
+      }
+    }
+  }
+
+  checkEnd() {
+    if (this.candidate === null) return;
+    switch (this.state) {
+      case STATE.EXPLORE: {
+        if (this.shared.confidence[this.candidate] > 0.5) {
+          this.candidate = null;
+        }
+        break;
+      }
+      case STATE.TILE: {
+        if (this.shared.tiles[this.candidate] > (TILE_SIZE ** 2) / 4) {
+          this.candidate = null;
+        }
+        break;
+      }
+      case STATE.GRADIENT: {
+        break;
+      }
+      case STATE.CONDITION: {
+        break;
+      }
+    }
+  }
+
+  finishPath() {
+    if (this.state === STATE.CONDITION) return;
+    const mappedPercent = this.shared.tilesMapped / this.shared.tiles.length;
+    if (mappedPercent < 0.1) {
+      this.state = STATE.EXPLORE;
+    } else if (mappedPercent < 0.2) {
+      this.state = STATE.TILE;
+    } else {
+      this.state = STATE.GRADIENT;
+    }
+    console.log(this.state);
+  }
+
   step(dt: number) {
-    this.planTile();
+    this.plan();
+    if (this.state === STATE.CONDITION) {
+      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
+      const t = this.tileIdx(tileX, tileY);
+      if (Math.abs(this.shared.gradients[t] - 0.5) < 0.1) {
+        this.candidate = null;
+        this.condition = -1;
+        this.state = STATE.TILE;
+      }
+    }
     const i = this.path[this.pathIndex];
     const [x, y] = xy(i);
     const dx = x - this.x;
@@ -244,11 +421,15 @@ class Robot {
     if (distance <= movement) {
       if (this.pathIndex === this.path.length - 1) {
         this.candidate = null;
-        return;
       } else {
         this.pathIndex++;
       }
-    };
+    }
+    this.checkEnd();
+    if (this.candidate === null) {
+      this.condition = -1;
+      this.finishPath();
+    }
   }
 }
 

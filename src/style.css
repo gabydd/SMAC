@@ -15,6 +15,18 @@ body {
   position: relative;
 }
 
+#error {
+  padding: 6px;
+}
+
+#time {
+  padding: 6px;
+}
+
+#sharedInfobox {
+  padding: 6px;
+}
+
 .click {
   border: 1px;
   border-radius: 12px;

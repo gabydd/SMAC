@@ -20,7 +20,8 @@ struct VertexOut {
 @group(0) @binding(7) var<storage, read> velocity: array<vec2<f32>>;
 @group(0) @binding(8) var<storage, read> tempIn: array<f32>;
 @group(0) @binding(9) var<storage, read_write> tempOut: array<f32>;
-@group(0) @binding(10) var<storage, read_write> partialSums: array<f32>;
+@group(0) @binding(10) var<storage, read_write> partialSums: array<vec2<f32>>;
+@group(0) @binding(11) var<storage, read> robotTemps: array<f32>;
 
 @compute @workgroup_size(256)
 fn error(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -31,14 +32,15 @@ fn error(@builtin(global_invocation_id) id: vec3<u32>) {
     return;
   }
 
-  var sum: f32 = 0.0;
+  var sum = vec2<f32>(0.0, 0.0);
 
   for (var idx: u32 = id.x; idx < elements; idx += sums) {
     if (mask[idx] != 0u) {
         continue;
     }
     let err = temperatureMap[idx] - temperature[idx];
-    sum += err*err;
+    sum.x += err*err;
+    sum.y += abs(0.5 - temperature[idx]);
   }
 
   partialSums[id.x] = sum;
@@ -77,6 +79,14 @@ fn physics(@builtin(global_invocation_id) id: vec3<u32>) {
 
     tempOut[i] = mix(tempIn[i] + 0.24 * (left + right + top + bottom - 4.0 * center), 0.5, 0.0001);
 
+    for (var k = 0u; k < arrayLength(&robotPositions); k++) {
+        let robotPosition = robotPositions[k];
+        let dist = length(robotPosition - vec2<f32>(id.xy));
+        if (dist < 2 && robotTemps[k] != -1) {
+            let s = 0.45 * (1.0 - dist / 2.0);
+            tempOut[i] = mix(tempOut[i], robotTemps[k], s);
+        }
+    }
     temperature[i] = tempOut[i];
 }
 

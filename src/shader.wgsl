@@ -12,14 +12,14 @@ struct VertexOut {
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> mask: array<u32>;
-@group(0) @binding(2) var<storage, read_write> temperature: array<vec3<f32>>;
+@group(0) @binding(2) var<storage, read_write> temperature: array<f32>;
 @group(0) @binding(3) var<storage, read> robotPositions: array<vec2<f32>>;
 @group(0) @binding(4) var<storage, read_write> sensorValue: array<f32>;
 @group(0) @binding(5) var<storage, read> temperatureMap: array<f32>;
 @group(0) @binding(6) var<storage, read> confidence: array<f32>;
 @group(0) @binding(7) var<storage, read> velocity: array<vec2<f32>>;
-@group(0) @binding(8) var<storage, read> tempIn: array<vec3<f32>>;
-@group(0) @binding(9) var<storage, read_write> tempOut: array<vec3<f32>>;
+@group(0) @binding(8) var<storage, read> tempIn: array<f32>;
+@group(0) @binding(9) var<storage, read_write> tempOut: array<f32>;
 @group(0) @binding(10) var<storage, read_write> partialSums: array<f32>;
 
 @compute @workgroup_size(256)
@@ -34,7 +34,10 @@ fn error(@builtin(global_invocation_id) id: vec3<u32>) {
   var sum: f32 = 0.0;
 
   for (var idx: u32 = id.x; idx < elements; idx += sums) {
-    let err = temperatureMap[idx] - temperature[idx].y;
+    if (mask[idx] != 0u) {
+        continue;
+    }
+    let err = temperatureMap[idx] - temperature[idx];
     sum += err*err;
   }
 
@@ -52,62 +55,29 @@ fn idx(x: u32, y: u32) -> u32 {
 fn physics(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = idx(id.x, id.y);
     if (mask[i] != 0u) { 
-        for (var k = 0; k < 3; k++) {
-            tempOut[i][k] = tempIn[i][k];
-            temperature[i][k] = tempOut[i][k];
-        }
+        tempOut[i] = tempIn[i];
+        temperature[i] = tempOut[i];
         return;
     }
     if (id.x < 1 || id.y < 1 || id.x > params.width - 2 || id.y > params.height - 2) { return; }
-    // move towards
-    // for (var k = 0; k < 3; k++) {
-    //     let iLeft = idx(id.x+1, id.y);
-    //     let velLeft = max(0, velocity[iLeft].x);
-    //     let left = tempIn[iLeft][k] * velLeft;
+    let velCenter = (1 - length(velocity[i]));
+    let center = tempIn[i];
 
-    //     let iRight = idx(id.x-1, id.y);
-    //     let velRight =-min(0, velocity[iRight].x);
-    //     let right = tempIn[iRight][k] * velRight;
+    let iLeft = idx(id.x+1, id.y);
+    let left = select(center, tempIn[iLeft], mask[iLeft] != 1u);
 
-    //     let iTop = idx(id.x, id.y + 1);
-    //     let velTop = max(0, velocity[iTop].y);
-    //     let top = tempIn[iTop][k] * velTop;
+    let iRight = idx(id.x-1, id.y);
+    let right = select(center, tempIn[iRight], mask[iRight] != 1u);
 
-    //     let iBottom = idx(id.x, id.y - 1);
-    //     let velBottom = -min(0, velocity[iBottom].y);
-    //     let bottom = tempIn[iBottom][k] * velBottom;
+    let iTop = idx(id.x, id.y + 1);
+    let top = select(center, tempIn[iTop], mask[iTop] != 1u);
 
-    //     let velCenter = (1 - length(velocity[i]));
-    //     let center = tempIn[i][k] * velCenter;
+    let iBottom = idx(id.x, id.y - 1);
+    let bottom = select(center, tempIn[iBottom], mask[iBottom] != 1u);
 
-    //     tempOut[i][k] = (left + right + top + bottom + center) / (velLeft + velRight + velTop + velBottom + velCenter);
-    //     temperature[i][k] = tempOut[i][k];
+    tempOut[i] = mix(tempIn[i] + 0.24 * (left + right + top + bottom - 4.0 * center), 0.5, 0.0001);
 
-    // }
-    for (var k = 0; k < 3; k++) {
-
-        let velCenter = (1 - length(velocity[i]));
-        let center = tempIn[i][k];
-
-        let iLeft = idx(id.x+1, id.y);
-        let left = select(center, tempIn[iLeft][k], mask[iLeft] != 1u);
-
-        let iRight = idx(id.x-1, id.y);
-        let right = select(center, tempIn[iRight][k], mask[iRight] != 1u);
-
-        let iTop = idx(id.x, id.y + 1);
-        let top = select(center, tempIn[iTop][k], mask[iTop] != 1u);
-
-        let iBottom = idx(id.x, id.y - 1);
-        let bottom = select(center, tempIn[iBottom][k], mask[iBottom] != 1u);
-
-        tempOut[i][k] = mix(center + 0.24 * (left + right + top + bottom - 4.0 * center), 0.5, 0.0004);
-
-        temperature[i][k] = tempOut[i][k];
-
-    }
-    // move floor
-    // move middle
+    temperature[i] = tempOut[i];
 }
 
 @compute @workgroup_size(64)
@@ -115,7 +85,7 @@ fn sensor(@builtin(global_invocation_id) id: vec3<u32>) {
     let i = id.x;
     let pos = robotPositions[i];
     let cell = vec2<u32>(pos);
-    sensorValue[i] = temperature[cell.y * params.width + cell.x].y;
+    sensorValue[i] = temperature[cell.y * params.width + cell.x];
 }
 
 const POSITIONS = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -159,7 +129,7 @@ fn fs(in: VertexOut) -> @location(0) vec4<f32> {
     if (params.renderMode == 3u) {
         return getConfidenceColor(velocity[i].y * 0.5 + 0.5);
     }
-    var temp = temperature[i].y;
+    var temp = temperature[i];
     if (params.renderMode == 1u) {
         temp = temperatureMap[i];
     }

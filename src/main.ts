@@ -1,7 +1,7 @@
 import './style.css'
 import shader from "./shader.wgsl?raw"
 import { buildRoom } from './room';
-import { HEIGHT, SIZE, SUMS, TEMP_MAX_C, TEMP_MIN_C, toCelsius, WIDTH } from './shared';
+import { HEIGHT, SIZE, SUMS, TEMP_MAX_C, TEMP_MIN_C, WIDTH } from './shared';
 import { createRobots, SharedState } from './robot';
 
 class Gpu {
@@ -115,6 +115,7 @@ async function setup() {
   const partialSumsGroup = device.createBindGroup({
     layout: partialSumsPipeline.getBindGroupLayout(0),
     entries: [
+      { binding: 1, resource: maskBuffer},
       { binding: 2, resource: temperatureBuffer },
       { binding: 5, resource: temperatureMapBuffer },
       { binding: 10, resource: partialSumsBuffer },

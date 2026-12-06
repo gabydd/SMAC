@@ -26,9 +26,7 @@ function addTemperature(temperature: Float32Array, celsius: number, cx: number, 
   for (let y = Math.max(0, cy - half); y <= Math.min(HEIGHT - 1, cy + half); y++) {
     for (let x = Math.max(0, cx - half); x <= Math.min(WIDTH - 1, cx + half); x++) {
       const value = lerp(0.5, percent, (1 - Math.abs(y - cy) / width * 1 - Math.abs(x - cx) / width));
-      temperature[y * WIDTH * 4 + x * 4] = value;
-      temperature[y * WIDTH * 4 + x * 4 + 1] = value;
-      temperature[y * WIDTH * 4 + x * 4 + 2] = value;
+      temperature[y * WIDTH + x] = value;
     } 
   }
 }
@@ -37,9 +35,7 @@ function temperatureRect(temperature: Float32Array, x0: number, y0: number, x1: 
   const percent = toNormalized(celsius);
   for (let y = Math.max(0, y0); y <= Math.min(HEIGHT - 1, y1); y++) {
     for (let x = Math.max(0, x0); x <= Math.min(WIDTH - 1, x1); x++) {
-      temperature[y * WIDTH * 4 + x * 4] = percent;
-      temperature[y * WIDTH * 4 + x * 4 + 1] = percent;
-      temperature[y * WIDTH * 4 + x * 4 + 2] = percent;
+      temperature[y * WIDTH + x] = percent;
     } 
   }
 }
@@ -59,10 +55,12 @@ function addSource(mask: Uint32Array, temperature: Float32Array, x0: number, y0:
 
 export function buildRoom() {
   const mask = new Uint32Array(SIZE);
-  const temperature = new Float32Array(SIZE * 4);
+  const temperature = new Float32Array(SIZE);
   const velocity = new Float32Array(SIZE * 2);
   mask.fill(CELL.AIR);
-  temperature.fill(0.5);
+  for (let i = 0; i < SIZE; i++) {
+    temperature[i] = 0.5 + (Math.random() - 0.5) * 0.5;
+  }
   velocity.fill(0.0);
 
   // walls around edges
@@ -76,7 +74,7 @@ export function buildRoom() {
 
   addTemperature(temperature, 26, 128, 64, 100);
 
-  addSource(mask, temperature, 80, 0, 90, 0, 27);
+  addSource(mask, temperature, 80, 0, 90, 0, 30);
 
   addSource(mask, temperature, 150, 50, 160, 60, 30);
 

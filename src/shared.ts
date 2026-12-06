@@ -35,3 +35,5 @@ export function toNormalized(celsius: number) {
 export function lerp(start: number, end: number, pos: number) {
   return start + (end - start) * pos;
 }
+
+export const SUMS = SIZE / 256;

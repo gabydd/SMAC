@@ -1,7 +1,7 @@
 import './style.css'
 import shader from "./shader.wgsl?raw"
 import { buildRoom } from './room';
-import { HEIGHT, SIZE, TEMP_MAX_C, TEMP_MIN_C, WIDTH } from './shared';
+import { HEIGHT, SIZE, SUMS, TEMP_MAX_C, TEMP_MIN_C, toCelsius, WIDTH } from './shared';
 import { createRobots, SharedState } from './robot';
 
 class Gpu {
@@ -32,6 +32,7 @@ async function setup() {
   }
 
   const renderModeForm = document.getElementById("renderMode") as HTMLFormElement;
+  const errorDiv = document.getElementById("error") as HTMLDivElement;
 
   const device = await adapter.requestDevice();
   const ctx = canvas.getContext("webgpu");
@@ -54,18 +55,21 @@ async function setup() {
   const velocityBuffer = gpu.makeBuffer(room.velocity.buffer, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const temperatureABuffer = gpu.makeBuffer(room.temperature, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const temperatureBBuffer = device.createBuffer({size: temperatureBuffer.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
+  const partialSumsBuffer = device.createBuffer({ size: SUMS * 4 , usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const readSumsBuffer = device.createBuffer({ size: SUMS * 4 , usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   let readingSensors = false;
+  let readingSums = false;
 
   const shaderModule = device.createShaderModule({ code: shader });
 
-  const physicsPipelne = device.createComputePipeline({
+  const physicsPipeline = device.createComputePipeline({
     layout: "auto",
     compute: { module: shaderModule, entryPoint: "physics" },
   });
 
   const physicsBindGroups = [
     device.createBindGroup({
-      layout: physicsPipelne.getBindGroupLayout(0),
+      layout: physicsPipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: paramsBuffer },
         { binding: 1, resource: maskBuffer },
@@ -76,7 +80,7 @@ async function setup() {
       ],
     }),
     device.createBindGroup({
-      layout: physicsPipelne.getBindGroupLayout(0),
+      layout: physicsPipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: paramsBuffer },
         { binding: 1, resource: maskBuffer },
@@ -100,6 +104,20 @@ async function setup() {
       { binding: 2, resource: temperatureBuffer },
       { binding: 3, resource: robotPositionsBuffer },
       { binding: 4, resource: sensorValueBuffer },
+    ],
+  });
+
+  const partialSumsPipeline = device.createComputePipeline({
+    layout: "auto",
+    compute: { module: shaderModule, entryPoint: "error" },
+  });
+
+  const partialSumsGroup = device.createBindGroup({
+    layout: partialSumsPipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 2, resource: temperatureBuffer },
+      { binding: 5, resource: temperatureMapBuffer },
+      { binding: 10, resource: partialSumsBuffer },
     ],
   });
 
@@ -155,22 +173,22 @@ async function setup() {
 
     const physicsPass = cmd.beginComputePass();
 
-    physicsPass.setPipeline(physicsPipelne);
+    physicsPass.setPipeline(physicsPipeline);
     physicsPass.setBindGroup(0, physicsBindGroups[isA ? 0 : 1]);
     physicsPass.dispatchWorkgroups(Math.ceil(WIDTH / 8), Math.ceil(HEIGHT / 8))
 
     physicsPass.end();
 
-    const sensorPass = cmd.beginComputePass();
-
-    sensorPass.setPipeline(sensorPipeline);
-    sensorPass.setBindGroup(0, sensorGroup);
-    sensorPass.dispatchWorkgroups(Math.ceil(robots.length / 64));
-
-    sensorPass.end();
-
     if (!readingSensors) {
       readingSensors = true;
+      const sensorPass = cmd.beginComputePass();
+
+      sensorPass.setPipeline(sensorPipeline);
+      sensorPass.setBindGroup(0, sensorGroup);
+      sensorPass.dispatchWorkgroups(Math.ceil(robots.length / 64));
+
+      sensorPass.end();
+
       cmd.copyBufferToBuffer(sensorValueBuffer, readSensorBuffer)
       const positions = robots.map(robot => [robot.x, robot.y] as const);
       device.queue.onSubmittedWorkDone().then(async () => {
@@ -184,6 +202,31 @@ async function setup() {
         }
         device.queue.writeBuffer(temperatureMapBuffer, 0, sharedState.thermalMap.buffer);
         device.queue.writeBuffer(confidenceBuffer, 0, sharedState.confidence.buffer);
+      });
+    }
+
+    if (!readingSums) {
+      readingSums = true;
+      const sumsPass = cmd.beginComputePass();
+
+      sumsPass.setPipeline(partialSumsPipeline);
+      sumsPass.setBindGroup(0, partialSumsGroup);
+      sumsPass.dispatchWorkgroups(Math.ceil(SUMS / 256));
+
+      sumsPass.end();
+
+      cmd.copyBufferToBuffer(partialSumsBuffer, readSumsBuffer)
+      device.queue.onSubmittedWorkDone().then(async () => {
+        await readSumsBuffer.mapAsync(GPUMapMode.READ);
+        const result = new Float32Array(readSumsBuffer.getMappedRange().slice(0));
+        readSumsBuffer.unmap();
+        readingSums = false;
+        let sum = 0;
+        for (let i = 0; i < result.length; i++) {
+          sum += result[i];
+        }
+        const error = sum / SIZE;
+        errorDiv.textContent = `${(error * (TEMP_MAX_C - TEMP_MIN_C)).toFixed(4)}C`
       });
     }
 

@@ -20,10 +20,29 @@ struct VertexOut {
 @group(0) @binding(7) var<storage, read> velocity: array<vec2<f32>>;
 @group(0) @binding(8) var<storage, read> tempIn: array<vec3<f32>>;
 @group(0) @binding(9) var<storage, read_write> tempOut: array<vec3<f32>>;
+@group(0) @binding(10) var<storage, read_write> partialSums: array<f32>;
+
+@compute @workgroup_size(256)
+fn error(@builtin(global_invocation_id) id: vec3<u32>) {
+  let elements = arrayLength(&temperatureMap);
+  let sums = arrayLength(&partialSums);
+
+  if (id.x >= sums) {
+    return;
+  }
+
+  var sum: f32 = 0.0;
+
+  for (var idx: u32 = id.x; idx < elements; idx += sums) {
+    let err = temperatureMap[idx] - temperature[idx].y;
+    sum += err*err;
+  }
+
+  partialSums[id.x] = sum;
+}
 
 fn toCell(pos: vec2<f32>) -> vec2<u32> {
     return clamp(vec2<u32>(u32(pos.x * f32(params.width)), u32(pos.y * f32(params.height))), vec2<u32>(0, 0), vec2<u32>(params.width - 1u, params.height - 1u));
-    
 }
 
 fn idx(x: u32, y: u32) -> u32 {

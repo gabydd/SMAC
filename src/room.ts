@@ -74,7 +74,11 @@ export function buildRoom() {
   circle(mask, 138, 86, 6, CELL.FURNITURE);
   circle(mask, 138, 20, 6, CELL.FURNITURE);
 
+  addTemperature(temperature, 26, 128, 64, 100);
+
   addSource(mask, temperature, 80, 0, 90, 0, 27);
+
+  addSource(mask, temperature, 150, 50, 160, 60, 30);
 
   addSource(mask, temperature, 80, HEIGHT - 1, 90, HEIGHT - 1, 18);
 

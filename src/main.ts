@@ -1,7 +1,7 @@
 import './style.css'
 import shader from "./shader.wgsl?raw"
 import { buildRoom } from './room';
-import { HEIGHT, SIZE, SUMS, TEMP_MAX_C, TEMP_MIN_C, WIDTH } from './shared';
+import { HEIGHT, SUMS, TEMP_MAX_C, TEMP_MIN_C, WIDTH } from './shared';
 import { createRobots, SharedState } from './robot';
 
 class Gpu {
@@ -55,8 +55,8 @@ async function setup() {
   const temperatureMapBuffer = gpu.makeBuffer(sharedState.thermalMap.buffer, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const confidenceBuffer = gpu.makeBuffer(sharedState.confidence.buffer, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
   const velocityBuffer = gpu.makeBuffer(room.velocity.buffer, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-  const temperatureABuffer = gpu.makeBuffer(room.temperature, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-  const temperatureBBuffer = device.createBuffer({size: temperatureBuffer.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
+  const temperatureABuffer = gpu.makeBuffer(room.buf, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+  const temperatureBBuffer = device.createBuffer({size: temperatureABuffer.size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST});
   const partialSumsBuffer = device.createBuffer({ size: SUMS * 8 , usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
   const readSumsBuffer = device.createBuffer({ size: SUMS * 8 , usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
   const robotTempsBuffer = device.createBuffer({ size: robots.length * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -176,7 +176,7 @@ async function setup() {
       const robot = robots[i];
       robotPositionsView.setFloat32(i * 8, robot.x, true);
       robotPositionsView.setFloat32(i * 8 + 4, robot.y, true);
-      robotTempsView.setFloat32(i * 4, robot.condition, true);
+      robotTempsView.setFloat32(i * 4, robot.output, true);
     }
     device.queue.writeBuffer(robotPositionsBuffer, 0, robotPositionsView.buffer);
     device.queue.writeBuffer(robotTempsBuffer, 0, robotTempsView.buffer);

@@ -1,22 +1,32 @@
-import { CELL, HEIGHT, idx, lerp, SIZE, TILE_SIZE, toCelsius, WIDTH, xy } from "./shared";
+import { CELL, HEIGHT, idx, lerp, SIZE, TILE_AMOUNT, TILE_HEIGHT, TILE_SIZE, TILE_WIDTH, toCelsius, WIDTH, xy } from "./shared";
 import {PriorityQueue} from "@datastructures-js/priority-queue";
 export class SharedState {
   thermalMap: Float32Array;
   confidence: Float32Array;
   mask: Uint32Array;
-  tiles: Float32Array;
-  gradients: Float32Array;
+  tileConfidence: Float32Array;
+  tileError: Float32Array;
+  gradientX: Float32Array;
+  gradientY: Float32Array;
   tilesMapped: number;
   order: PriorityQueue<[number, number]>;
-    infobox: HTMLDivElement;
+  infobox: HTMLDivElement;
   constructor(mask: Uint32Array, infobox: HTMLDivElement) {
     this.mask = mask;
     this.thermalMap = new Float32Array(SIZE);
     this.confidence = new Float32Array(SIZE);
-    this.tiles = new Float32Array(SIZE / TILE_SIZE / TILE_SIZE);
-    this.gradients = new Float32Array(SIZE / TILE_SIZE / TILE_SIZE);
+    this.tileConfidence = new Float32Array(TILE_AMOUNT);
+    this.tileError = new Float32Array(TILE_AMOUNT);
+    this.gradientX = new Float32Array(TILE_AMOUNT);
+    this.gradientY = new Float32Array(TILE_AMOUNT);
+
     this.thermalMap.fill(0.5)
     this.confidence.fill(0)
+    this.tileConfidence.fill(0);
+    this.tileError.fill(0.5);
+    this.gradientX.fill(0);
+    this.gradientY.fill(0);
+
     this.infobox = infobox;
     console.log(this);
   }
@@ -29,39 +39,55 @@ export class SharedState {
   step(dt: number) {
     const USELESS_TIME = 5 * 60;
     const STEP = 1 / USELESS_TIME;
-    this.tiles.fill(0);
-    this.gradients.fill(0);
+
+    const emptyCount = new Uint16Array(TILE_AMOUNT);
+    this.tileConfidence.fill(0);
+    this.tileError.fill(0);
+
     for (let k = 0; k < this.confidence.length; k++) {
       if (this.mask[k] !== CELL.AIR) continue;
       this.confidence[k] = Math.max(0, this.confidence[k] - dt * STEP);
       const tile = this.indexToTile(k);
-      this.tiles[tile] += this.confidence[k];
-      this.gradients[tile] += this.thermalMap[k] * this.confidence[k];
+      this.tileConfidence[tile] += this.confidence[k];
+      const error = (this.thermalMap[k] - 0.5) * this.confidence[k];
+      if (Math.abs(error) > Math.abs(this.tileError[tile])) {
+        this.tileError[tile] = error;
+      }
+      emptyCount[tile]++;
     }
     this.tilesMapped = 0;
-    for (let i = 0; i < this.gradients.length; i++) {
-      if (this.tiles[i] > TILE_SIZE) {
+    for (let i = 0; i < TILE_AMOUNT; i++) {
+      if (emptyCount[i] === 0 || this.tileConfidence[i] === 0)  {
+        this.tileConfidence[i] = 0;
+      } else {
+        this.tileConfidence[i] = Math.min(1, this.tileConfidence[i] / emptyCount[i]);
+      }
+      if (this.tileConfidence[i] > 0.15) {
         this.tilesMapped++;
       }
-      if (this.tiles[i] === 0)  {
-        this.gradients[i] = 0.5;
-      } else {
-        this.gradients[i] /= this.tiles[i];
+    }
+
+    for (let ty = 0; ty < TILE_HEIGHT; ty++) {
+      for (let tx = 0; tx < TILE_WIDTH; tx++) {
+        const t = ty * TILE_WIDTH + tx;
+
+        const left = Math.abs(this.tileError[ty * TILE_WIDTH + Math.max(0, tx - 1)]);
+        const right = Math.abs(this.tileError[ty * TILE_WIDTH + Math.min(TILE_WIDTH - 1, tx + 1)]);
+        const bottom = Math.abs(this.tileError[Math.max(0, ty - 1) * TILE_WIDTH + tx]);
+        const top = Math.abs(this.tileError[Math.min(TILE_HEIGHT - 1, ty + 1) * TILE_WIDTH + tx]);
+
+        this.gradientX[t] = (right - left) / 2
+        this.gradientY[t] = (top - bottom) / 2
       }
     }
-    for (let i = 0; i < this.gradients.length; i++) {
 
-    }
-    this.order = new PriorityQueue((a, b) => {
-      return a[1] - b[1];
-    }, Array.from(this.tiles).map((value, i) => [i, value]));
-
-    this.infobox.textContent = `Mapped Tiles: ${this.tilesMapped} (${(this.tilesMapped / this.tiles.length * 100).toFixed(2)}%)`
+    this.infobox.textContent = `Mapped Tiles: ${this.tilesMapped} (${(this.tilesMapped / TILE_AMOUNT * 100).toFixed(2)}%)`
   }
-  update(temperature: number, x: number, y: number) {
+  update(temperature: number, x: number, y: number, condition: boolean) {
     const ux = Math.round(x);
     const uy = Math.round(y);
     const radius = 2;
+    const lower = condition ? 0.15 : 1;
     for (let iy = uy - radius; iy <= uy + radius; iy++) {
       if (iy < 0 || iy > HEIGHT - 1) continue;
       for (let ix = ux - radius; ix <= ux + radius; ix++) {
@@ -69,24 +95,14 @@ export class SharedState {
         if (ix < 0 || ix > WIDTH - 1) continue;
         if (this.mask[i] !== CELL.AIR) continue;
 
-        const linear = lerp(0.25, 1.0, 1 - Math.abs(ix - x)/radius) * lerp(0.25, 1.0, 1 - Math.abs(iy - y)/radius);
+        const linear = lerp(0.25, 1.0, 1 - Math.abs(ix - x)/radius) * lerp(0.25, 1.0, 1 - Math.abs(iy - y)/radius) * lower;
         this.thermalMap[i] = (temperature * linear + this.thermalMap[i] * this.confidence[i]) / (linear + this.confidence[i]);
         const update = (1 - this.confidence[i]) * linear
         this.confidence[i] += update;
-        this.tiles[this.indexToTile(i)] += update;
       }
     }
   }
 }
-
-const STATE = {
-  EXPLORE: 0,
-  TILE: 1,
-  GRADIENT: 2,
-  CONDITION: 3,
-};
-
-type STATE = (typeof STATE)[keyof typeof STATE];
 
 class Robot {
   x: number;
@@ -95,14 +111,15 @@ class Robot {
   infobox: HTMLSpanElement;
   mask: Uint32Array;
   shared: SharedState;
+  maxVelocity: number;
   velocity: number;
   index: number;
   candidate: null | number;
   radius: number;
   path: number[];
   pathIndex: number;
-  state: STATE;
-  condition: number;
+  output: number;
+
 
   constructor(x: number, y: number, infobox: HTMLSpanElement, mask: Uint32Array, shared: SharedState, index: number) {
     this.x = x;
@@ -111,11 +128,11 @@ class Robot {
     this.infobox = infobox;
     this.mask = mask;
     this.shared = shared;
-    this.velocity = 8;
+    this.maxVelocity = 8;
+    this.velocity = this.maxVelocity;
     this.index = index;
-    this.candidate = null;
-    this.state = STATE.EXPLORE;
-    this.condition = -1;
+    this.output = -1;
+    this.path = [];
     this.move(x, y);
   }
 
@@ -141,7 +158,7 @@ class Robot {
   }
 
   updateSensor(temperature: number, x: number, y: number) {
-    this.shared.update(temperature, x, y);
+    this.shared.update(temperature, x, y, this.output !== -1);
 
     if (temperature !== this.temperature) {
       this.infobox.textContent = `${toCelsius(temperature).toFixed(2)}C`;
@@ -181,255 +198,104 @@ class Robot {
     while (cameFrom.has(path.at(-1)) && cameFrom.get(path.at(-1)) !== idx(this.x, this.y)) {
       path.push(cameFrom.get(path.at(-1)));
     }
-    return [path.reverse(), cost.get(goal)] as const;
-  }
-  pathInformation(xTarget: number, yTarget: number) {
-    const xDist = xTarget - this.x;
-    const yDist = yTarget - this.y;
-    const distance = Math.hypot(xDist, yDist);
-    let info = 0;
-    for (let d = 0; d <= distance; d++) {
-      const i = idx(this.x + xDist / distance * d, this.y + yDist / distance * d);
-      info += 1 - this.shared.confidence[i];
-    }
-    return info / distance;
-  }
-
-  tileXY(tile: number) {
-    const x = tile % (WIDTH / TILE_SIZE);
-    const y = Math.floor(tile / (WIDTH / TILE_SIZE));
-    return [x, y] as const;
-  }
-
-  tileIdx(x: number, y: number) {
-    return y * WIDTH / TILE_SIZE + x;
+    return path.reverse();
   }
 
   tileCenter(x: number, y: number) {
     return [x * TILE_SIZE + TILE_SIZE / 2, (y * TILE_SIZE + TILE_SIZE / 2)] as const;
   }
 
-  planTile() {
-    if (this.candidate === null) {
-      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
-      const goClose = Math.random() < 0.7;
-
-      const CLOSE_TILE = 3;
-      let tile: number;
-      if (goClose) {
-        let minInfo = Infinity;
-        for (let dy = Math.max(0, tileY - CLOSE_TILE); dy <= Math.min((HEIGHT / TILE_SIZE) - 1, tileY + CLOSE_TILE); dy++) {
-          for (let dx = Math.max(0, tileX - CLOSE_TILE); dx <= Math.min((WIDTH / TILE_SIZE) - 1, tileX + CLOSE_TILE); dx++) {
-            if (Math.abs(dy - tileY) !== CLOSE_TILE && Math.abs(dx - tileX) !== CLOSE_TILE) continue;
-            if (!this.canMove(...this.tileCenter(dx, dy))) continue;
-            const t = this.tileIdx(dx, dy);
-            if (this.shared.tiles[t] < minInfo) {
-              tile = t;
-              minInfo = this.shared.tiles[t];
-            }
-          }
-        }
-      } else {
-        const amount = Math.floor(Math.random() * 10);
-        for (let i = 0; i < amount; i++) {this.shared.order.pop()}
-        [tile, ] = this.shared.order.pop();
-        while (!this.canMove(...this.tileCenter(...this.tileXY(tile)))) {
-          [tile, ] = this.shared.order.pop();
-        }
+  getEmptyInTile(tx: number, ty: number) {
+    const center = this.tileCenter(tx, ty)
+    if (this.canMove(...center)) return center;
+    for (let dy = 0; dy < TILE_SIZE; dy++) {
+      for (let dx = 0; dx < TILE_SIZE; dx++) {
+        const pos = [tx * TILE_SIZE + dx, ty * TILE_SIZE + dy] as const;
+        if (this.canMove(...pos)) return pos;
       }
-
-      const [x, y] = this.tileCenter(...this.tileXY(tile));
-      const [path,] = this.search(x, y);
-      this.path = path;
-      this.pathIndex = 0;
-      this.candidate = tile;
     }
+    return null;
   }
 
-  planRandom() {
-    if (this.candidate === null) {
-      const randomSamples = [[1, 1, Math.random(), Math.random()], [1, -1, Math.random(), Math.random()], [-1, -1, Math.random(), Math.random()], [-1, 1, Math.random(), Math.random()]] as const;
-      let lowestInformation = Infinity;
-      let i = 0;
-      let currentPath: number[] = [];
-      for (const [dx, dy, xDist, yDist] of randomSamples) {
-        const x = Math.round(Math.max(1, Math.min(WIDTH - 2, this.x + xDist * dx * 40)));
-        const y = Math.round(Math.max(1, Math.min(HEIGHT - 2, this.y + yDist * dy * 40)));
-        if (!this.canMove(x, y)) continue;
-        const [path, cost] = this.search(x, y);
-        const information = (cost - path.length) / (path.length);
-        if (information < lowestInformation) {
-          lowestInformation = information;
-          currentPath = path;
-          i = idx(x, y);
-        }
-      }
-      this.candidate = i;
-      this.path = currentPath;
-      this.pathIndex = 0;
-    }
-  }
+  getGoal() {
+    const myTile = this.shared.indexToTile(idx(this.x, this.y));
+    let tile = -1;
+    let pos: readonly [number, number] | null = null;
+    let mostScore = -Infinity;
+    for (let t = 0; t < TILE_AMOUNT; t++) {
+      if (t === myTile) continue;
+      const tx = t % TILE_WIDTH;
+      const ty = Math.floor(t / TILE_WIDTH)
+      const center = this.tileCenter(tx, ty);
 
-  planCondition() {
-    if (this.candidate === null) {
-      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
-      this.candidate = this.shared.gradients[this.tileIdx(tileX, tileY)];
-      this.condition = 0.5;
-      console.log(this.condition);
-      let most = 0;
-      let p;
-      for (let dy = 0; dy < TILE_SIZE; dy++) {
-        for (let dx = 0; dx < TILE_SIZE; dx++) {
-          const x = tileX * TILE_SIZE + dx;
-          const y = tileY * TILE_SIZE + dy;
-          if (!this.canMove(x, y)) continue;
-          const [path, cost] = this.search(x, y);
-          if (path.length === 1) continue;
-          const info = path.length - (cost - path.length);
-          if (info > most) {
-            most = info;
-            p = path;
-          }
-        }
-      }
-      this.path = p;
-      this.pathIndex = 0;
-    }
-  }
+      const information = 1 - this.shared.tileConfidence[t];
+      const temperatureOpportunity = Math.abs(this.shared.tileError[t]);
 
-  planGradient() {
-    if (this.candidate === null) {
-      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
-      let strongest = 0;
-      let tile: number;
-      const tileTemp = Math.abs(this.shared.gradients[this.tileIdx(tileX, tileY)] - 0.5);
-      let sum = 0;
-      for (let dy = tileY - 1; dy <= tileY + 1; dy++) {
-        for (let dx = tileX - 1; dx <= tileX + 1; dx++) {
-          if (dy === tileY && dx === tileX) continue;
-          const t = this.tileIdx(dx, dy);
-          sum += this.shared.tiles[t] / 5;
-          if (!this.canMove(...this.tileCenter(dx, dy))) continue;
-          const otherTemp = Math.abs(this.shared.gradients[t] - 0.5);
-          const diff = otherTemp - tileTemp;
-          if (diff > strongest) {
-            strongest = diff;
-            tile = t;
-          }
-        }
-      }
+      const s = information + temperatureOpportunity * 10;
 
-      if (tile === undefined) {
-        this.state = STATE.CONDITION;
-        this.planCondition();
-        return;
-      } else if (sum < TILE_SIZE) {
-        this.state = STATE.TILE;
-        this.planTile();
-        return;
+      const distance = Math.max(1, Math.hypot(center[0] - this.x, center[1] - this.y) - TILE_SIZE);
+      const score = s / distance * (0.95 + 0.1 * Math.random());
+
+      if (score > mostScore) {
+        const newPos = this.getEmptyInTile(tx, ty);
+        if (newPos === null) continue;
+        mostScore = score;
+        pos = newPos;
+        tile = t;
       }
-      console.log(strongest, tile);
-      const [x, y] = this.tileCenter(...this.tileXY(tile));
-      const [path,] = this.search(x, y);
-      this.path = path;
-      this.pathIndex = 0;
-      this.candidate = tile;
-      // if (this.shared.gradients[tile] < 0.5) {
-      //   this.condition = 0.8;
-      // } else {
-      //   this.condition = 0.3;
-      // }
     }
+    if (pos == null) {
+      return null;
+    }
+    return [tile, pos] as const;
   }
 
   plan() {
-    switch (this.state) {
-      case STATE.EXPLORE: {
-        this.planRandom();
-        break;
-      }
-      case STATE.TILE: {
-        this.planTile();
-        break;
-      }
-      case STATE.GRADIENT: {
-        this.planGradient();
-        break;
-      }
-      case STATE.CONDITION: {
-        this.planCondition();
-        break;
-      }
-    }
+    if (this.path.length > 0 && this.pathIndex < this.path.length) return;
+    const goal = this.getGoal();
+    if (goal == null) return;
+
+    const [tile, [x, y]] = goal;
+    const path = this.search(x, y);
+    this.path = path;
+    this.pathIndex = 0;
+
   }
 
-  checkEnd() {
-    if (this.candidate === null) return;
-    switch (this.state) {
-      case STATE.EXPLORE: {
-        if (this.shared.confidence[this.candidate] > 0.5) {
-          this.candidate = null;
-        }
-        break;
-      }
-      case STATE.TILE: {
-        if (this.shared.tiles[this.candidate] > (TILE_SIZE ** 2) / 4) {
-          this.candidate = null;
-        }
-        break;
-      }
-      case STATE.GRADIENT: {
-        break;
-      }
-      case STATE.CONDITION: {
-        break;
-      }
-    }
-  }
+  condition() {
+    const t = this.shared.indexToTile(idx(this.x, this.y));
+    const confidence = this.shared.tileConfidence[t];
+    const error = this.shared.tileError[t];
 
-  finishPath() {
-    if (this.state === STATE.CONDITION) return;
-    const mappedPercent = this.shared.tilesMapped / this.shared.tiles.length;
-    if (mappedPercent < 0.1) {
-      this.state = STATE.EXPLORE;
-    } else if (mappedPercent < 0.2) {
-      this.state = STATE.TILE;
-    } else {
-      this.state = STATE.GRADIENT;
+    if (confidence < 0.1 || Math.abs(error) < 0.01) {
+      this.output = -1;
+      this.velocity = this.maxVelocity;
+      return;
     }
-    console.log(this.state);
+
+    this.output = Math.max(0, Math.min(1, 0.5 - 20 * error));
+    this.velocity = this.maxVelocity * (1 - Math.min(0.5, Math.abs(error) * 0.5));
   }
 
   step(dt: number) {
     this.plan();
-    if (this.state === STATE.CONDITION) {
-      const [tileX, tileY] = [Math.floor(this.x / TILE_SIZE), Math.floor(this.y / TILE_SIZE)];
-      const t = this.tileIdx(tileX, tileY);
-      if (Math.abs(this.shared.gradients[t] - 0.5) < 0.1) {
-        this.candidate = null;
-        this.condition = -1;
-        this.state = STATE.TILE;
-      }
-    }
+
     const i = this.path[this.pathIndex];
     const [x, y] = xy(i);
     const dx = x - this.x;
     const dy = y - this.y;
     const distance = Math.hypot(dx, dy);
     const movement = dt * this.velocity;
-    this.move(this.x + dx / distance * movement, this.y + dy / distance * movement);
+
+    if (distance > 0) {
+      const clampedMove = Math.min(movement, distance);
+      this.move(this.x + dx / distance * clampedMove, this.y + dy / distance * clampedMove);
+    }
     if (distance <= movement) {
-      if (this.pathIndex === this.path.length - 1) {
-        this.candidate = null;
-      } else {
         this.pathIndex++;
-      }
     }
-    this.checkEnd();
-    if (this.candidate === null) {
-      this.condition = -1;
-      this.finishPath();
-    }
+
+    this.condition();
   }
 }
 

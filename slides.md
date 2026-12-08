@@ -9,7 +9,7 @@ routerMode: hash
 ---
 layout: image-right
 
-image: ./images/office_diffuser.jpg
+image: /images/office_diffuser.jpg
 ---
 
 # The Problem (what even is conditioning?)
@@ -64,63 +64,63 @@ image: ./images/office_diffuser.jpg
 
 ---
 layout: image
-image: ./images/first.png
+image: /images/first.png
 ---
 
 # Fixed grid
 
 ---
 layout: image
-image: ./images/A_star_random.png
+image: /images/A_star_random.png
 ---
 
 # Random Direction A*
 
 ---
 layout: image
-image: ./images/map_noise.png
+image: /images/map_noise.png
 ---
 
 # Sensor Noise
 
 ---
 layout: image
-image: ./images/heat_spread.png
+image: /images/heat_spread.png
 ---
 
 # Heat Spread
 
 ---
 layout: image
-image: ./images/tile_pathing.png
+image: /images/tile_pathing.png
 ---
 
 # Tile Pathing
 
 ---
 layout: image
-image: ./images/error.png
+image: /images/error.png
 ---
 
 # Mapping Error
 
 ---
 layout: image
-image: ./images/gradient.png
+image: /images/gradient.png
 ---
 
 # Temperature Error Following
 
 ---
 layout: image
-image: ./images/split_states.png
+image: /images/split_states.png
 ---
 
 # State Machine
 
 ---
 layout: image
-image: ./images/first_smac.png
+image: /images/first_smac.png
 ---
 
 # First Attempt at SMAC

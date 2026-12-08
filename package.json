@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "slide:build": "slidev build",
+    "slide:dev": "slidev --open",
+    "slide:export": "slidev export"
   },
   "devDependencies": {
     "@webgpu/types": "^0.1.74",
@@ -14,6 +17,8 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
-    "@datastructures-js/priority-queue": "^6.4.0"
+    "@datastructures-js/priority-queue": "^6.4.0",
+    "@slidev/cli": "^53.2.1",
+    "@slidev/theme-default": "^0.25.0"
   }
 }

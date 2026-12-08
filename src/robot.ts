@@ -1,4 +1,4 @@
-import { CELL, HEIGHT, idx, lerp, SIZE, TILE_AMOUNT, TILE_HEIGHT, TILE_SIZE, TILE_WIDTH, toCelsius, WIDTH, xy } from "./shared";
+import { CELL, HEIGHT, idx, lerp, SIZE, TILE_AMOUNT, TILE_SIZE, TILE_WIDTH, toCelsius, WIDTH, xy } from "./shared";
 import {PriorityQueue} from "@datastructures-js/priority-queue";
 export class SharedState {
   thermalMap: Float32Array;
@@ -6,10 +6,7 @@ export class SharedState {
   mask: Uint32Array;
   tileConfidence: Float32Array;
   tileError: Float32Array;
-  gradientX: Float32Array;
-  gradientY: Float32Array;
   tilesMapped: number;
-  order: PriorityQueue<[number, number]>;
   infobox: HTMLDivElement;
   constructor(mask: Uint32Array, infobox: HTMLDivElement) {
     this.mask = mask;
@@ -17,15 +14,12 @@ export class SharedState {
     this.confidence = new Float32Array(SIZE);
     this.tileConfidence = new Float32Array(TILE_AMOUNT);
     this.tileError = new Float32Array(TILE_AMOUNT);
-    this.gradientX = new Float32Array(TILE_AMOUNT);
-    this.gradientY = new Float32Array(TILE_AMOUNT);
+    this.tilesMapped = 0;
 
     this.thermalMap.fill(0.5)
     this.confidence.fill(0)
     this.tileConfidence.fill(0);
     this.tileError.fill(0.5);
-    this.gradientX.fill(0);
-    this.gradientY.fill(0);
 
     this.infobox = infobox;
     console.log(this);
@@ -67,20 +61,6 @@ export class SharedState {
       }
     }
 
-    for (let ty = 0; ty < TILE_HEIGHT; ty++) {
-      for (let tx = 0; tx < TILE_WIDTH; tx++) {
-        const t = ty * TILE_WIDTH + tx;
-
-        const left = Math.abs(this.tileError[ty * TILE_WIDTH + Math.max(0, tx - 1)]);
-        const right = Math.abs(this.tileError[ty * TILE_WIDTH + Math.min(TILE_WIDTH - 1, tx + 1)]);
-        const bottom = Math.abs(this.tileError[Math.max(0, ty - 1) * TILE_WIDTH + tx]);
-        const top = Math.abs(this.tileError[Math.min(TILE_HEIGHT - 1, ty + 1) * TILE_WIDTH + tx]);
-
-        this.gradientX[t] = (right - left) / 2
-        this.gradientY[t] = (top - bottom) / 2
-      }
-    }
-
     this.infobox.textContent = `Mapped Tiles: ${this.tilesMapped} (${(this.tilesMapped / TILE_AMOUNT * 100).toFixed(2)}%)`
   }
   update(temperature: number, x: number, y: number, condition: boolean) {
@@ -114,7 +94,6 @@ class Robot {
   maxVelocity: number;
   velocity: number;
   index: number;
-  candidate: null | number;
   radius: number;
   path: number[];
   pathIndex: number;
@@ -131,8 +110,10 @@ class Robot {
     this.maxVelocity = 8;
     this.velocity = this.maxVelocity;
     this.index = index;
+    this.temperature = 0.5;
     this.output = -1;
     this.path = [];
+    this.pathIndex = 0;
     this.move(x, y);
   }
 
@@ -179,7 +160,7 @@ class Robot {
     cost.set(idx(this.x, this.y), 0)
 
     while (!pq.isEmpty()) {
-      const [current,] = pq.pop();
+      const [current,] = pq.pop() as [number, number];
       if (current == goal) break;
       const [x, y] = xy(current);
       for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
@@ -189,8 +170,8 @@ class Robot {
         const heatDiscount = Math.min(0.5, error * 2.0); 
 
         const stepCost = 1.0 + this.shared.confidence[next] - heatDiscount;
-        const newCost = cost.get(current) + stepCost;
-        if (!cost.has(next) || newCost < cost.get(next)) {
+        const newCost = cost.get(current)! + stepCost;
+        if (!cost.has(next) || newCost < cost.get(next)!) {
           cost.set(next, newCost);
           pq.push([next, newCost + Math.abs(x+dx - xTarget) + Math.abs(y+dy-yTarget)]);
           cameFrom.set(next, current);
@@ -199,8 +180,8 @@ class Robot {
     }
 
     const path = [goal];
-    while (cameFrom.has(path.at(-1)) && cameFrom.get(path.at(-1)) !== idx(this.x, this.y)) {
-      path.push(cameFrom.get(path.at(-1)));
+    while (cameFrom.has(path.at(-1)!) && cameFrom.get(path.at(-1)!) !== idx(this.x, this.y)) {
+      path.push(cameFrom.get(path.at(-1)!)!);
     }
     return path.reverse();
   }
@@ -259,7 +240,7 @@ class Robot {
     const goal = this.getGoal();
     if (goal == null) return;
 
-    const [tile, [x, y]] = goal;
+    const [, [x, y]] = goal;
     const path = this.search(x, y);
     this.path = path;
     this.pathIndex = 0;
@@ -304,7 +285,7 @@ class Robot {
 }
 
 export function createRobots(shared: SharedState, mask: Uint32Array) {
-  const container = document.getElementById("container");
+  const container = document.getElementById("container") as HTMLDivElement;
   const robots = [
     [100, 100, container.appendChild(document.createElement("div"))],
     [200, 55, container.appendChild(document.createElement("div"))],

@@ -23,11 +23,9 @@ async function setup() {
 
   let adapter: GPUAdapter;
   try {
-    adapter = await navigator.gpu.requestAdapter();
+    adapter = await navigator.gpu.requestAdapter() as GPUAdapter;
   } catch (error) {
     console.error(error);
-  }
-  if (!adapter) {
     throw Error("Couldn't request WebGPU adapter.");
   }
 
@@ -37,7 +35,7 @@ async function setup() {
   const sharedDiv = document.getElementById("sharedInfobox") as HTMLDivElement;
 
   const device = await adapter.requestDevice();
-  const ctx = canvas.getContext("webgpu");
+  const ctx = canvas.getContext("webgpu")!;
   const canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   ctx.configure({ device, format: canvasFormat, alphaMode: "opaque" });
 
@@ -150,7 +148,7 @@ async function setup() {
   });
 
   let renderMode = 0;
-  renderModeForm.addEventListener("change", (event) => {
+  renderModeForm.addEventListener("change", (event: any) => {
     if (event.target.name === "renderMode") {
       renderMode = Number(event.target.value)
     }

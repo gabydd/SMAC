@@ -1,4 +1,4 @@
-import { CELL, HEIGHT, idx, lerp, SIZE, toNormalized, WIDTH, xy } from "./shared"
+import { CELL, HEIGHT, idx, lerp, SIZE, toNormalized, WIDTH } from "./shared"
 
 function rect(mask: Uint32Array, x0: number, y0: number, x1: number, y1: number, cell: CELL) {
   for (let y = Math.max(0, y0); y <= Math.min(HEIGHT - 1, y1); y++) {

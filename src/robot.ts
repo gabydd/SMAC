@@ -37,7 +37,7 @@ export class SharedState {
   }
 
   step(dt: number) {
-    const USELESS_TIME = 5 * 60;
+    const USELESS_TIME = 10 * 60;
     const STEP = 1 / USELESS_TIME;
 
     const emptyCount = new Uint16Array(TILE_AMOUNT);

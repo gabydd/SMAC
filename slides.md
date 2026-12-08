@@ -109,7 +109,7 @@ layout: image
 image: ./images/gradient.png
 ---
 
-# Gradient Following
+# Temperature Error Following
 
 ---
 layout: image
@@ -151,7 +151,7 @@ image: ./images/first_smac.png
 # Shared Between Swarm
 
 - We consider the robots to have a shared board where they record sensor readings
-- This shared board calculates some summaries such as splitting the grid into fixed tiles
+- This shared board can calculates some summaries such as splitting the grid into fixed tiles
 - Confidence in a sensor reading decays over time
 
 ---
@@ -202,7 +202,9 @@ image: ./images/first_smac.png
 
 - Follow gradients to find hot and cold spot
 - Map spot + condition it
+- Coordination between robots
 - Better model for sensor error and time decay confidence
+- Maximize thermal comfort
 - Minimize the energy used
 
 ---

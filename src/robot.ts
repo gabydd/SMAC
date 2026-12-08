@@ -185,7 +185,11 @@ class Robot {
       for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
         if (!this.canMove(x+dx, y+dy)) continue;
         const next = idx(x+dx, y+dy);
-        const newCost = cost.get(current) + 1 + this.shared.confidence[next];
+        const error = (this.shared.thermalMap[next] - 0.5) ** 2;
+        const heatDiscount = Math.min(0.5, error * 2.0); 
+
+        const stepCost = 1.0 + this.shared.confidence[next] - heatDiscount;
+        const newCost = cost.get(current) + stepCost;
         if (!cost.has(next) || newCost < cost.get(next)) {
           cost.set(next, newCost);
           pq.push([next, newCost + Math.abs(x+dx - xTarget) + Math.abs(y+dy-yTarget)]);
@@ -228,8 +232,8 @@ class Robot {
       const ty = Math.floor(t / TILE_WIDTH)
       const center = this.tileCenter(tx, ty);
 
-      const information = 1 - this.shared.tileConfidence[t];
-      const temperatureOpportunity = Math.abs(this.shared.tileError[t]);
+      const information = (1 - this.shared.tileConfidence[t])**2;
+      const temperatureOpportunity = (this.shared.tileError[t]**2);
 
       const s = information + temperatureOpportunity * 10;
 
